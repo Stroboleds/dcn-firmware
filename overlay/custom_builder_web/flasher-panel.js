@@ -18,6 +18,9 @@ import {
   closeEsp,
   connectEsp,
   flashEsp,
+  installEsp,
+  planBoard,
+  updateEspApp,
   webSerialSupported,
 } from "./flasher-esp.js";
 
@@ -28,6 +31,25 @@ const TDECK_TFT_HINT =
   "Este zip parece compilado como t-deck (OLED), no como dcn-t-deck / t-deck-tft (pantalla TFT LVGL). En T-Deck Plus verás UI tipo OLED y no podrás elegir modo TFT. Usa dcn-dcn-t-deck-latest.zip y marca «Borrar toda la flash antes».";
 
 const WORKFLOW_FILE = "custom_builder.yml";
+
+function pickLoader(extraImages) {
+  const row = (extraImages ?? []).find((e) => /-ota\.bin$/i.test(e.name));
+  return row ? { name: row.name, data: row.data } : null;
+}
+
+function littlefsImages(extraImages) {
+  return (extraImages ?? []).filter((e) => /^littlefs-/i.test(e.name));
+}
+
+async function flashLittlefs(session, extraImages, onProgress) {
+  const images = littlefsImages(extraImages);
+  if (!images.length) return;
+  await flashEsp(session, images[0], {
+    extraImages: images.slice(1),
+    eraseAll: false,
+    onProgress,
+  });
+}
 
 function tDeckOledWarning(factoryName) {
   const n = factoryName || "";
@@ -220,66 +242,75 @@ export function mountFlasher(root, { repo, getToken, decrypt }) {
       return;
     }
     if (resolved.kind === "nrf52") return offerNrfFlash(resolved);
-    const erase = h("input", {
-      type: "checkbox",
-      id: "flasherErase",
-      checked: true,
-    });
-    // the dialog has its own checkbox; both stay in step so the choice made in either one is the one used
-    const modalErase = h("input", { type: "checkbox", checked: true });
-    modalErase.addEventListener(
-      "change",
-      () => (erase.checked = modalErase.checked),
-    );
-    erase.addEventListener(
-      "change",
-      () => (modalErase.checked = erase.checked),
-    );
-    const button = h(
+    const canUpdate = Boolean(resolved.updateImage);
+    const erase = h("input", { type: "checkbox", id: "flasherErase", checked: true });
+    const btnUpdate = h(
       "button",
       {
         type: "button",
         class: "btn btn-primary btn-sm",
-        onclick: () => flashBoard(button, erase.checked),
+        disabled: !canUpdate,
+        onclick: () => flashBoard(btnUpdate, "update"),
       },
-      "🔌 Conectar placa y flashear",
+      "🔄 Actualizar (mantiene canales y nombre)",
+    );
+    const btnInstall = h(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-outline btn-sm",
+        onclick: () => flashBoard(btnInstall, "install", erase.checked),
+      },
+      "🧹 Instalación limpia",
     );
     ui.actions.replaceChildren(
-      button,
+      btnUpdate,
+      btnInstall,
       h(
         "label",
         {},
         erase,
-        " Borrar toda la flash antes (pierde la configuración guardada)",
+        " Borrar flash (solo en instalación limpia; primera vez OLED→TFT, etc.)",
       ),
     );
     say(
-      resolved.extraImages?.length
-        ? "Firmware listo. Conecta la placa por USB y pulsa el botón; se abrirá el selector de puerto del navegador."
-        : `Firmware listo. ${OTA_LOADER_MISSING}`,
-      resolved.extraImages?.length ? "" : "error",
+      canUpdate
+        ? "Ya flasheada antes: usa «Actualizar» (no borra la config). Primera vez o cambio OLED↔TFT: «Instalación limpia» con borrado marcado."
+        : "El zip no trae imagen OTA; solo instalación completa.",
+      canUpdate ? "" : "error",
     );
+    if (resolved.extraImages?.length) {
+      log("El paquete incluye LittleFS; se escribe en actualización e instalación.");
+    } else {
+      log(OTA_LOADER_MISSING);
+    }
     showStep({
       icon: "🔌",
       title: "Firmware listo para flashear",
       steps: [
-        "Conecta la placa al ordenador con un cable USB que transmita datos.",
-        "Pulsa «Conectar y flashear» y elige el puerto de la placa en el selector del navegador.",
-        "Espera a que termine la barra de progreso sin desconectarla (unos 20 segundos).",
+        "Conecta la placa con cable de datos.",
+        canUpdate
+          ? "«Actualizar» reescribe app + LittleFS; conserva región, canales y nombre."
+          : "Usa instalación limpia con borrado de flash.",
+        "Elige el puerto USB en el navegador y espera a que termine.",
       ],
-      extra: h(
-        "label",
-        { class: "flasher-modal-option" },
-        modalErase,
-        " Borrar toda la flash antes (pierde la configuración guardada)",
-      ),
       actions: [
         { label: "Más tarde" },
-        {
-          label: "🔌 Conectar y flashear",
-          primary: true,
-          run: () => flashBoard(button, erase.checked),
-        },
+        ...(canUpdate
+          ? [
+              {
+                label: "🔄 Actualizar",
+                primary: true,
+                run: () => flashBoard(btnUpdate, "update"),
+              },
+            ]
+          : [
+              {
+                label: "🧹 Instalar",
+                primary: true,
+                run: () => flashBoard(btnInstall, "install", erase.checked),
+              },
+            ]),
       ],
     });
   }
@@ -290,10 +321,11 @@ export function mountFlasher(root, { repo, getToken, decrypt }) {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
-  async function flashBoard(button, eraseAll) {
+  async function flashBoard(button, mode, eraseAll = false) {
     if (busy || !bundle) return;
     busy = true;
-    button.disabled = true;
+    const buttons = ui.actions.querySelectorAll("button");
+    buttons.forEach((b) => (b.disabled = true));
     section.classList.remove("is-error");
     say("");
     let session = null;
@@ -302,61 +334,108 @@ export function mountFlasher(root, { repo, getToken, decrypt }) {
       session = await connectEsp({ onLog: (line) => line.trim() && log(line) });
       setPhase("connect", 1, `Placa detectada: ${session.chip}`);
 
-      const match = chipMatchesImage(session.chip, bundle.image.data);
+      const refImage =
+        mode === "update" && bundle.updateImage
+          ? bundle.updateImage
+          : bundle.image;
+      const match = chipMatchesImage(session.chip, refImage.data);
       if (!match.ok) throw new Error(`${match.reason} No se ha escrito nada.`);
 
-      const needsFullInstall = bundle.image.address === 0;
-      if (needsFullInstall && !eraseAll) {
-        throw new Error(
-          "Instalar un paquete .factory.bin exige marcar «Borrar toda la flash antes». Sin borrado completo + LittleFS la placa suele no arrancar.",
-        );
-      }
-
-      const loaderImages = (bundle.extraImages ?? []).filter((e) =>
-        /-ota\.bin$/i.test(e.name),
-      );
-      if (!loaderImages.length)
+      const loader = pickLoader(bundle.extraImages);
+      if (!loader)
         log(
           "Aviso: el paquete no trae el OTA Loader; la actualización por Bluetooth no funcionará hasta flashearlo.",
         );
-      await flashEsp(session, bundle.image, {
-        extraImages: bundle.extraImages ?? [],
-        eraseAll,
-        onErase: () =>
-          setPhase(
-            "flash",
-            0,
-            "Borrando toda la flash… puede tardar medio minuto",
-          ),
-        onProgress: (f) =>
-          setPhase(
-            "flash",
-            f,
-            `Escribiendo el firmware… ${Math.round(f * 100)} %`,
-          ),
-      });
+
+      if (mode === "update") {
+        if (!bundle.updateImage)
+          throw new Error(
+            "Este zip no incluye firmware-*.bin (solo .factory). Usa instalación limpia.",
+          );
+        const choice = await planBoard(session, bundle.updateImage.data.length);
+        if (choice.mode !== "update")
+          throw new Error(
+            `${choice.reason} Usa «Instalación limpia» con borrado de flash.`,
+          );
+        log("Actualizando aplicación sin borrar NVS/config…");
+        const plan = await updateEspApp(session, bundle.updateImage, {
+          loader,
+          onProgress: (f) =>
+            setPhase(
+              "flash",
+              f * 0.85,
+              `Escribiendo firmware… ${Math.round(f * 100)} %`,
+            ),
+        });
+        log(`App en partición «${plan.app.label}» (0x${plan.app.offset.toString(16)}).`);
+        if (littlefsImages(bundle.extraImages).length) {
+          log("Actualizando LittleFS (pantalla LVGL)…");
+          await flashLittlefs(session, bundle.extraImages, (f) =>
+            setPhase(
+              "flash",
+              0.85 + f * 0.15,
+              `LittleFS… ${Math.round(f * 100)} %`,
+            ),
+          );
+        }
+      } else {
+        if (!eraseAll)
+          throw new Error(
+            "Marca «Borrar flash» para instalación limpia (.factory.bin en 0x0).",
+          );
+        const { loaderWritten } = await installEsp(
+          session,
+          { name: bundle.image.name, data: bundle.image.data },
+          {
+            loader,
+            onErase: () =>
+              setPhase(
+                "flash",
+                0,
+                "Borrando toda la flash… puede tardar medio minuto",
+              ),
+            onProgress: (f) =>
+              setPhase(
+                "flash",
+                f * 0.9,
+                `Escribiendo firmware… ${Math.round(f * 100)} %`,
+              ),
+          },
+        );
+        if (littlefsImages(bundle.extraImages).length) {
+          await flashLittlefs(session, bundle.extraImages, (f) =>
+            setPhase(
+              "flash",
+              0.9 + f * 0.1,
+              `LittleFS… ${Math.round(f * 100)} %`,
+            ),
+          );
+        }
+        if (!loaderWritten && loader)
+          log("OTA Loader ya estaba presente en la placa.");
+      }
+
       setPhase("flash", 1, "Terminado");
       ui.phases
         .querySelectorAll("li")
         .forEach((li) => li.classList.replace("is-active", "is-done"));
-      const withLoader = loaderImages.length > 0;
+      const updated = mode === "update";
       say(
-        withLoader
-          ? "Listo: el firmware está escrito y la placa se ha reiniciado."
-          : `Firmware escrito, pero sin OTA Loader. ${OTA_LOADER_MISSING}`,
-        withLoader ? "success" : "error",
+        updated
+          ? "Listo: firmware actualizado; canales y nombre conservados."
+          : "Listo: instalación limpia; configura región y canales de nuevo.",
+        "success",
       );
       showStep({
-        icon: withLoader ? "✅" : "⚠️",
-        title: withLoader
-          ? "¡Firmware instalado!"
-          : "Firmware instalado, sin OTA Loader",
+        icon: "✅",
+        title: updated ? "¡Placa actualizada!" : "¡Placa instalada!",
         steps: [
-          "La placa se ha reiniciado sola con el firmware nuevo.",
-          "Espera unos segundos a que arranque. Si no lo hace, pulsa el botón RESET.",
-          "Ya puedes desconectarla del USB.",
+          "La placa se reinició con el firmware nuevo.",
+          updated
+            ? "Tu configuración debería conservarse (salvo archivos en LittleFS)."
+            : "Es una instalación nueva: revisa región EU868 y canales DCN.",
+          "Si no arranca, pulsa RESET o usa instalación limpia.",
         ],
-        note: withLoader ? "" : OTA_LOADER_MISSING,
         actions: [{ label: "Entendido", primary: true }],
       });
     } catch (error) {
@@ -364,7 +443,7 @@ export function mountFlasher(root, { repo, getToken, decrypt }) {
     } finally {
       await closeEsp(session);
       busy = false;
-      button.disabled = false;
+      buttons.forEach((b) => (b.disabled = false));
     }
   }
 

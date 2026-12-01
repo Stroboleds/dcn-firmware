@@ -18,8 +18,11 @@ Tras compilar en CI, la versión en pantalla debería ser **2.8.2xx** (no siempr
 
 1. Chrome/Edge: https://stroboleds.github.io/dcn-firmware/flasher.html (`Ctrl+F5`)
 2. Elige el `.zip` completo.
-3. Marca **Borrar toda la flash antes** (viene marcado por defecto).
-4. Conecta USB → **Conectar y flashear** → puerto COM.
+3. **Primera vez** (o cambio OLED → TFT): **Instalación limpia** + marcar **Borrar flash**.
+4. **Siguientes veces** (mismo tipo de firmware): **Actualizar (mantiene canales y nombre)** — no hace falta borrar toda la flash.
+5. Conecta USB, elige el puerto COM y espera al final.
+
+Alternativa: [update.html](https://stroboleds.github.io/dcn-firmware/update.html) con el `firmware-dcn-t-deck-*.bin` del zip (sin `.factory`).
 
 ### Opción script (más fiable si el nodo no arranca)
 
