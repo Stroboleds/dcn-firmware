@@ -135,6 +135,30 @@ def patch_page_copy(cfg: dict, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def patch_builder_tdeck_target() -> None:
+    """T-Deck Plus DCN debe usar dcn-t-deck (HAS_TFT); t-deck es solo OLED."""
+    path = WEB / "builder.html"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    orig = text
+    if 'value="dcn-t-deck"' not in text:
+        text = text.replace(
+            '<option value="t-deck-tft">LilyGO T-Deck TFT</option>',
+            '<option value="dcn-t-deck" selected>LilyGO T-Deck Plus (DCN · TFT)</option>\n'
+            "                    <option value=\"t-deck-tft\">LilyGO T-Deck TFT</option>",
+            1,
+        )
+    text = text.replace(
+        '<option value="t-deck">LilyGO T-Deck</option>',
+        '<option value="t-deck">LilyGO T-Deck (OLED — no Plus/TFT)</option>',
+        1,
+    )
+    if text != orig:
+        path.write_text(text, encoding="utf-8")
+        print("builder.html: dcn-t-deck como placa TFT por defecto")
+
+
 def bust_es_module_imports(cfg: dict) -> None:
     """Query-string cache bust so browsers reload JS after a bad cached module."""
     rev = str(cfg.get("web_asset_rev", "1"))
@@ -192,6 +216,7 @@ def main() -> None:
             inject_assets(path)
             patch_page_copy(cfg, path)
     sweep_upstream_refs(cfg)
+    patch_builder_tdeck_target()
     bust_es_module_imports(cfg)
     print(
         f"Web DCN → {cfg['repo_owner']}/{cfg['repo_name']} "

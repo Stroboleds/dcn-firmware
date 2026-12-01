@@ -24,7 +24,17 @@ import {
 const OTA_LOADER_MISSING =
   "Este paquete no trae el OTA Loader: la placa se flasheará, pero no podrá actualizarse por Bluetooth (error «Device does not have a valid OTA Loader»). Vuelve a compilar el firmware o flashéalo por cable con el loader.";
 
+const TDECK_TFT_HINT =
+  "Este zip parece compilado como t-deck (OLED), no como dcn-t-deck / t-deck-tft (pantalla TFT LVGL). En T-Deck Plus verás UI tipo OLED y no podrás elegir modo TFT. Usa dcn-dcn-t-deck-latest.zip y marca «Borrar toda la flash antes».";
+
 const WORKFLOW_FILE = "custom_builder.yml";
+
+function tDeckOledWarning(factoryName) {
+  const n = factoryName || "";
+  if (!/t-deck/i.test(n)) return "";
+  if (/dcn-t-deck|t-deck-tft/i.test(n)) return "";
+  return TDECK_TFT_HINT;
+}
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -179,6 +189,11 @@ export function mountFlasher(root, { repo, getToken, decrypt }) {
     const size = resolved.dfu ? resolved.dfu.bin.length : image.data.length;
     ui.image.textContent = `${image.name} · ${formatBytes(size)}`;
     show(ui.image, true);
+    const tftWarn = tDeckOledWarning(image.name);
+    if (tftWarn) {
+      say(tftWarn, "error");
+      log(tftWarn);
+    }
 
     if (resolved.kind === "uf2") {
       say(

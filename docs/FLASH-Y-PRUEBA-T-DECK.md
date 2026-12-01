@@ -7,6 +7,9 @@ Hardware: **LILYGO T-Deck Plus**, SX1262 **EU868**, USB **COM8** (ajústalo si c
 - Enlace fijo: [dcn-dcn-t-deck-latest.zip](https://github.com/Stroboleds/dcn-firmware/releases/download/dcn-latest/dcn-dcn-t-deck-latest.zip)  
 - O el zip más reciente en [Release `dcn-latest`](https://github.com/Stroboleds/dcn-firmware/releases/tag/dcn-latest).
 
+**Importante (T-Deck Plus = TFT):** el zip debe contener `firmware-dcn-t-deck-*.factory.bin` o `firmware-t-deck-tft-*.factory.bin`.  
+Si ves `firmware-t-deck-` **sin** `tft` ni `dcn`, es variante **OLED**: la interfaz se ve en blanco/negro, no hay menú LVGL a color y **no** puedes “elegir TFT” en ajustes — hay que reflashear el build correcto con borrado completo.
+
 Tras compilar en CI, la versión en pantalla debería ser **2.8.2xx** (no siempre **201**).
 
 ## 2. Flashear (recomendado)
