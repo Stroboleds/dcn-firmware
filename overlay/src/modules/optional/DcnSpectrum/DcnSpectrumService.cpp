@@ -83,13 +83,16 @@ static void runSweep(float startMhz, float endMhz, float stepMhz)
         snap.bins[snap.count++] = (float)ri->getAverageNoiseFloor();
     }
 
-    snap.minDbm = 0;
-    snap.maxDbm = -200;
-    for (int i = 0; i < snap.count; i++) {
-        if (snap.bins[i] > snap.maxDbm)
-            snap.maxDbm = snap.bins[i];
-        if (snap.bins[i] < snap.minDbm)
-            snap.minDbm = snap.bins[i];
+    if (snap.count > 0) {
+        snap.minDbm = snap.maxDbm = snap.bins[0];
+        for (int i = 1; i < snap.count; i++) {
+            if (snap.bins[i] > snap.maxDbm)
+                snap.maxDbm = snap.bins[i];
+            if (snap.bins[i] < snap.minDbm)
+                snap.minDbm = snap.bins[i];
+        }
+    } else {
+        snap.minDbm = snap.maxDbm = 0;
     }
 
     config.lora = backup;

@@ -95,9 +95,48 @@ def patch_radio_friend() -> None:
     print("RadioLibInterface: friend DcnSpectrumModule")
 
 
+def patch_audio_output_gain() -> None:
+    path = ROOT / "firmware" / "src" / "AudioThread.h"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "dcnSetOutputGain" in text:
+        return
+    text = text.replace(
+        "    void readAloud(const char *text)\n    {",
+        "    void dcnSetOutputGain(float gain)\n    {\n"
+        "        if (gain < 0.0f)\n"
+        "            gain = 0.0f;\n"
+        "        if (gain > 1.0f)\n"
+        "            gain = 1.0f;\n"
+        "        outputGain = gain;\n"
+        "        if (audioOut)\n"
+        "            audioOut->SetGain(outputGain);\n"
+        "    }\n\n"
+        "    float dcnGetOutputGain(void) const { return outputGain; }\n\n"
+        "    void readAloud(const char *text)\n    {",
+        1,
+    )
+    text = text.replace(
+        "        audioOut->SetGain(0.2);",
+        "        audioOut->SetGain(outputGain);",
+        1,
+    )
+    if "float outputGain" not in text:
+        text = text.replace(
+            "    std::unique_ptr<AudioGeneratorRTTTL> i2sRtttl = nullptr;",
+            "    float outputGain = 0.2f;\n\n"
+            "    std::unique_ptr<AudioGeneratorRTTTL> i2sRtttl = nullptr;",
+            1,
+        )
+    path.write_text(text, encoding="utf-8")
+    print("AudioThread: dcnSetOutputGain para panel volumen DCN")
+
+
 def main() -> None:
     patch_wifi_mdns()
     patch_radio_friend()
+    patch_audio_output_gain()
 
 
 if __name__ == "__main__":

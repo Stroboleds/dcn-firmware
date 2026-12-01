@@ -62,15 +62,20 @@ def patch_tft_view(device_ui: Path) -> None:
     if not cpp.is_file():
         raise SystemExit(f"Falta {cpp}")
     text = cpp.read_text(encoding="utf-8")
-    inc = '#include "DcnSpectrumPanel.h"\n'
-    if "DcnSpectrumPanel.h" not in text:
+    text = text.replace('#include "DcnSpectrumPanel.h"\n', "")
+    inc = '#include "DcnBrandPanels.h"\n'
+    if "DcnBrandPanels.h" not in text:
         anchor = '#include "graphics/view/TFT/TFTView_320x240.h"'
         if anchor not in text:
             anchor = '#include "TFTView_320x240.h"'
         text = text.replace(anchor, anchor + "\n" + inc, 1)
 
-    hook = "\n#ifdef DCN_BRAND\n    dcnSpectrumPanelInstall(this);\n#endif"
-    if "dcnSpectrumPanelInstall" not in text:
+    text = text.replace(
+        "\n#ifdef DCN_BRAND\n    dcnSpectrumPanelInstall(this);\n#endif",
+        "\n#ifdef DCN_BRAND\n    dcnBrandPanelsInstall(this);\n#endif",
+    )
+    hook = "\n#ifdef DCN_BRAND\n    dcnBrandPanelsInstall(this);\n#endif"
+    if "dcnBrandPanelsInstall" not in text:
         marker = "screensInitialised = true;"
         if marker not in text:
             raise SystemExit("No se encontró screensInitialised en TFTView")
